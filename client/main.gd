@@ -1,7 +1,7 @@
 extends Node2D
 
 # No celular, troque pelo IP do seu PC na rede local
-const URL := "ws://192.168.1.12:8080/game"
+const URL := "ws://192.168.1.3:8080/game"
 const TILE := 36
 const ORIGIN := Vector2(18, 40)
 
@@ -32,6 +32,15 @@ var exit_button: Button
 var notice: AcceptDialog
 var credentials := {}
 var logged := false
+var difficulty := "easy"
+var level_button: Button
+var vocation_box: VBoxContainer
+var spell_buttons: Array[Button] = []
+var mana_button: Button
+var rune_button: Button
+var rune_type_button: Button
+var mana_ratio := 0.0
+var player_color := Color.GOLD
 var needs_login := false
 var ping_time := 0.0
 var retry_time := 0.0
@@ -42,13 +51,25 @@ func _ready() -> void:
 	status = Label.new()
 	status.position = Vector2(12, 8)
 	add_child(status)
-	_button("▲", Vector2(150, 460), "up")
-	_button("◀", Vector2(80, 520), "left")
-	_button("▶", Vector2(220, 520), "right")
-	_button("▼", Vector2(150, 580), "down")
 	potion_button = _make_button(self, "Poção", func(): _send("potion"))
-	potion_button.position = Vector2(266, 580)
+	potion_button.position = Vector2(6, 536)
+	potion_button.custom_minimum_size = Vector2(112, 52)
 	_create_home()
+	for i in 3:
+		var spell := _make_button(self, "", func(): _send("spell", str(i)))
+		spell.position = Vector2(6 + i * 118, 472)
+		spell.custom_minimum_size = Vector2(112, 52)
+		spell_buttons.append(spell)
+		hunt_buttons.append(spell)
+	mana_button = _make_button(self, "Mana", func(): _send("mana"))
+	mana_button.position = Vector2(124, 536)
+	mana_button.custom_minimum_size = Vector2(112, 52)
+	rune_button = _make_button(self, "Runa", func(): _send("rune"))
+	rune_button.position = Vector2(242, 536)
+	rune_button.custom_minimum_size = Vector2(112, 52)
+	hunt_buttons.append(rune_button)
+	hunt_buttons.append(mana_button)
+	_create_vocations()
 	_create_login()
 	home.visible = false
 	potion_button.visible = false
@@ -112,6 +133,7 @@ func _process(_delta: float) -> void:
 			for b in hunt_buttons:
 				b.visible = false
 			login_error.text = "Conta aberta em outro aparelho"
+			vocation_box.visible = false
 		if msg is Dictionary and msg.get("type") == "state":
 			login.visible = false
 			logged = true
@@ -123,8 +145,6 @@ func _process(_delta: float) -> void:
 				_damage(_cell(hit), int(hit.damage))
 			_show_result(msg.result)
 			queue_redraw()
-	if held != "":
-		socket.send_text(JSON.stringify({"type": "move", "dir": held}))
 
 func _cell(c: Dictionary) -> Vector2:
 	return ORIGIN + Vector2(c.x, c.y) * TILE
@@ -152,7 +172,9 @@ func _draw() -> void:
 	draw_rect(Rect2(18, 444, 324, 8), Color.BLACK)
 	draw_rect(Rect2(18, 444, 324 * xp_ratio, 8), Color.DODGER_BLUE)
 	if player != null:
-		_creature(player, Color.GOLD)
+		_creature(player, player_color)
+		draw_rect(Rect2(18, 453, 324, 5), Color.BLACK)
+		draw_rect(Rect2(18, 453, 324 * mana_ratio, 5), Color.ROYAL_BLUE)
 	for m in monsters:
 		_creature(m, Color.SADDLE_BROWN)
 
@@ -197,7 +219,9 @@ func _send(type: String, id := "") -> void:
 func _make_button(parent: Node, text: String, action: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(80, 36)
+	b.custom_minimum_size = Vector2(80, 34)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 14)
 	b.pressed.connect(action)
 	parent.add_child(b)
 	return b
@@ -207,23 +231,34 @@ func _create_home() -> void:
 	home.position = Vector2(30, 40)
 	home.custom_minimum_size = Vector2(300, 0)
 	home_text = Label.new()
+	home_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	home.add_child(home_text)
-	_make_button(home, "Hunt: Ratos", func(): _send("hunt", "rats"))
-	wolves_button = _make_button(home, "Hunt: Lobos (level 3)", func(): _send("hunt", "wolves"))
-	_make_button(home, "Vender todo o loot", func(): _send("sell"))
-	_make_button(home, "Comprar poção (20)", func(): _send("buy", "potion"))
+	level_button = _make_button(home, "Dificuldade: Easy (1-3)", _next_difficulty)
+	var hunts := _row()
+	_make_button(hunts, "Hunt: Ratos", func(): _send("hunt", "rats:" + difficulty))
+	wolves_button = _make_button(hunts, "Lobos (lv 3)", func(): _send("hunt", "wolves:" + difficulty))
+	var trade := _row()
+	_make_button(trade, "Vender loot", func(): _send("sell"))
+	var shop := _row()
+	_make_button(shop, "Poção (20)", func(): _send("buy", "potion")).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_make_button(shop, "Mana (25)", func(): _send("buy", "mana")).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var toggles := _row()
 	auto_button = _make_button(toggles, "Auto-caça", func(): _send("config", "auto"))
 	repeat_button = _make_button(toggles, "Repetir", func(): _send("config", "repeat"))
-	auto_potion_button = _make_button(home, "Poção automática", func(): _send("config", "potion"))
-	sword_button = _make_button(home, "Melhorar espada", func(): _send("buy", "sword"))
+	var runes := _row()
+	_make_button(runes, "Runa atq (30)", func(): _send("buy", "rune_attack"))
+	_make_button(runes, "Runa cura (30)", func(): _send("buy", "rune_heal"))
+	var slots := _row()
+	rune_type_button = _make_button(slots, "Runa", func(): _send("config", "rune_type"))
+	auto_potion_button = _make_button(slots, "Poção automática", func(): _send("config", "potion"))
+	sword_button = _make_button(trade, "Melhorar arma", func(): _send("buy", "sword"))
 	var title := Label.new()
 	title.text = "Treinar offline e sair:"
 	home.add_child(title)
 	var training := _row()
-	_make_button(training, "Espada", func(): _send("train", "sword"))
+	_make_button(training, "Arma/Magia", func(): _send("train", "main"))
 	_make_button(training, "Escudo", func(): _send("train", "shield"))
-	for row in [toggles, training]:
+	for row in [hunts, toggles, training]:
 		for b in row.get_children():
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_child(home)
@@ -235,31 +270,44 @@ func _update_screen(msg: Dictionary) -> void:
 	level = int(msg.level)
 	xp_ratio = msg.xp / msg.xpNext
 	wolves_button.disabled = level < 3
+	mana_ratio = msg.mana / maxf(msg.maxMana, 1.0)
+	mana_button.text = "Mana %d" % int(msg.manaPotions)
+	for i in 3:
+		var locked := level < int(msg.unlocks[i])
+		spell_buttons[i].text = "Lv %d" % int(msg.unlocks[i]) if locked else str(msg.spells[i])
+		spell_buttons[i].disabled = locked
+	var healing: bool = msg.runeType == "heal"
+	rune_button.text = "Runa %s %d" % ["cura" if healing else "atq", int(msg.healRunes if healing else msg.attackRunes)]
+	rune_type_button.text = "Runa: %s" % ("Cura" if healing else "Ataque")
+	player_color = {"KNIGHT": Color.GOLD, "ARCHER": Color.LIME_GREEN, "MAGE": Color.MEDIUM_PURPLE, "": Color.GOLD}[msg.vocation]
 	var fighting := screen == "hunt"
 	home.visible = not fighting
 	exit_button.visible = fighting
-	auto_button.text = "Auto-caça: %s" % ("SIM" if msg.autoHunt else "NÃO")
+	vocation_box.visible = msg.vocation == ""
+	auto_button.text = "Auto-magia: %s" % ("SIM" if msg.autoHunt else "NÃO")
 	repeat_button.text = "Repetir: %s" % ("NÃO" if msg.repeatCount == 0 else "%dx" % int(msg.repeatCount))
-	auto_potion_button.text = "Poção automática: %s" % ("NÃO" if msg.potionPct == 0 else "abaixo de %d%%" % int(msg.potionPct))
+	auto_potion_button.text = "Poção auto: %s" % ("NÃO" if msg.potionPct == 0 else "<%d%%" % int(msg.potionPct))
 	potion_button.visible = fighting
-	potion_button.text = "Poção %d" % int(msg.potions)
+	potion_button.text = "HP %d" % int(msg.potions)
 	for b in hunt_buttons:
 		b.visible = fighting
+	if msg.vocation == "":
+		home.visible = false
 	if fighting:
 		hunt_id = msg.hunt
-		status.text = "Level %d  |  Monstros: %d" % [level, int(msg.left)]
+		status.text = "Lv %d  |  Onda %d/%d" % [level, int(msg.wave), int(msg.waves)]
 		if msg.runs > 1:
-			status.text += "  |  %d/%d" % [int(msg.run), int(msg.runs)]
+			status.text += "  |  Hunt %d/%d" % [int(msg.run), int(msg.runs)]
 		return
 	held = ""
 	status.text = "Sala principal"
-	sword_button.text = "Melhorar espada (%d)" % int(msg.swordPrice)
-	var text := "Ouro: %d   Poções: %d   Espada: nível %d\n\nDepot:" % [int(msg.gold), int(msg.potions), int(msg.sword)]
+	sword_button.text = "Melhorar arma (%d)" % int(msg.swordPrice)
+	var text := "Ouro: %d   Poções: %d   Arma: nível %d\n\nDepot:" % [int(msg.gold), int(msg.potions), int(msg.sword)]
 	for item in msg["depot"]:
-		text += "\n  %s x%d" % [item, int(msg["depot"][item])]
+		text += " %s x%d;" % [item, int(msg["depot"][item])]
 	if msg["depot"].is_empty():
-		text += "\n  (vazio)"
-	text = "Level %d  (XP %d/%d)\nEspada: skill %d   Escudo: skill %d\n" % [level, int(msg.xp), int(msg.xpNext), int(msg.swordSkill), int(msg.shieldSkill)] + text
+		text += " (vazio)"
+	text = "Level %d  (XP %d/%d)\n%s: %d   Escudo: %d\n" % [level, int(msg.xp), int(msg.xpNext), {"KNIGHT": "Espada", "ARCHER": "Distância", "MAGE": "Magia", "": "Skill"}[msg.vocation], int(msg.mainSkill), int(msg.shieldSkill)] + text
 	home_text.text = ("[VIP]  " if msg.vip else "") + text
 
 func _create_login() -> void:
@@ -304,3 +352,22 @@ func _row() -> HBoxContainer:
 	var row := HBoxContainer.new()
 	home.add_child(row)
 	return row
+
+func _create_vocations() -> void:
+	vocation_box = VBoxContainer.new()
+	vocation_box.position = Vector2(40, 160)
+	vocation_box.custom_minimum_size = Vector2(280, 0)
+	vocation_box.visible = false
+	var title := Label.new()
+	title.text = "Escolha sua vocação (é definitivo):"
+	vocation_box.add_child(title)
+	_make_button(vocation_box, "Knight: corpo a corpo", func(): _send("vocation", "KNIGHT"))
+	_make_button(vocation_box, "Arqueiro: ataque à distância", func(): _send("vocation", "ARCHER"))
+	_make_button(vocation_box, "Mago: magia e muito dano", func(): _send("vocation", "MAGE"))
+	add_child(vocation_box)
+
+func _next_difficulty() -> void:
+	var order := {"easy": "hard", "hard": "hell", "hell": "easy"}
+	var names := {"easy": "Easy (1-3)", "hard": "Hard (3-5)", "hell": "Hell (6-8)"}
+	difficulty = order[difficulty]
+	level_button.text = "Dificuldade: " + names[difficulty]

@@ -48,11 +48,10 @@ public class GameHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws IOException {
-        String type, dir, id, user, password;
+        String type, id, user, password;
         try {
             var json = mapper.readTree(message.getPayload());
             type = json.path("type").asString("");
-            dir = json.path("dir").asString("");
             id = json.path("id").asString("");
             user = json.path("user").asString("");
             password = json.path("password").asString("");
@@ -69,11 +68,21 @@ public class GameHandler extends TextWebSocketHandler {
                 if (type.equals("register") || type.equals("login")) authenticate(room, type, user, password);
                 return;
             }
+            if (account.vocation == null) {
+                if (!type.equals("vocation")) return;
+                for (var v : Vocation.values()) {
+                    if (v.name().equals(id)) account.vocation = v;
+                }
+                if (account.vocation == null) return;
+                store.save(account);
+                send(room, List.of());
+                return;
+            }
             var hunt = room.hunt;
             boolean atHome = hunt == null;
             switch (type) {
                 case "hunt" -> {
-                    var chosen = Hunt.TYPES.get(id);
+                    var chosen = Hunt.typeOf(id);
                     boolean fighting = !atHome && hunt.result == null;
                     if (fighting || chosen == null || account.level < chosen.minLevel()) return;
                     room.hunt = new Hunt(id, account);
@@ -87,13 +96,14 @@ public class GameHandler extends TextWebSocketHandler {
                 case "config" -> {
                     if (id.equals("auto")) account.autoHunt = !account.autoHunt;
                     else if (id.equals("repeat")) account.nextRepeat();
+                    else if (id.equals("rune_type")) account.runeType = account.runeType.equals("heal") ? "attack" : "heal";
                     else if (id.equals("potion"))
                         account.potionPct = account.potionPct == 0 ? 30 : account.potionPct >= 70 ? 0 : account.potionPct + 20;
                     store.save(account);
                 }
                 case "train" -> {
                     // Só vale na sala principal. Salva o treino e encerra a sessão.
-                    if (!atHome || !(id.equals("sword") || id.equals("shield"))) return;
+                    if (!atHome || !(id.equals("main") || id.equals("shield"))) return;
                     account.training = id;
                     account.lastSeen = System.currentTimeMillis();
                     store.save(account);
@@ -111,8 +121,22 @@ public class GameHandler extends TextWebSocketHandler {
                     if (atHome || !hunt.drinkPotion()) return;
                     store.save(account);
                 }
-                case "move" -> {
-                    if (atHome || !hunt.move(dir)) return;
+                case "mana" -> {
+                    if (atHome || !hunt.drinkMana()) return;
+                    store.save(account);
+                }
+                case "rune" -> {
+                    var hits = new ArrayList<Map<String, Object>>();
+                    if (atHome || !hunt.useRune(hits)) return;
+                    store.save(account);
+                    send(room, hits);
+                    return;
+                }
+                case "spell" -> {
+                    var hits = new ArrayList<Map<String, Object>>();
+                    if (atHome || !hunt.cast(id.equals("2") ? 2 : id.equals("1") ? 1 : 0, hits)) return;
+                    send(room, hits);
+                    return;
                 }
                 default -> { return; }
             }
@@ -226,6 +250,19 @@ public class GameHandler extends TextWebSocketHandler {
         state.put("left", h == null ? 0 : h.left());
         state.put("result", h == null ? null : h.result);
         state.put("hits", hits);
+        state.put("unlocks", Hunt.UNLOCK_LEVEL);
+        state.put("attackRunes", a.attackRunes);
+        state.put("healRunes", a.healRunes);
+        state.put("runeType", a.runeType);
+        state.put("wave", h == null ? 0 : h.wave);
+        state.put("waves", Hunt.WAVES);
+        var v = a.vocation;
+        state.put("vocation", v == null ? "" : v.name());
+        state.put("spells", v == null ? List.of("", "", "") : List.of(v.spells));
+        state.put("mana", h == null ? 0 : h.mana);
+        state.put("maxMana", v == null ? 0 : a.maxMana());
+        state.put("manaPotions", a.manaPotions);
+        state.put("mainSkill", v == null ? 10 : a.mainSkill());
         state.put("vip", a.vip);
         state.put("autoHunt", a.autoHunt);
         state.put("repeatCount", a.repeatCount);

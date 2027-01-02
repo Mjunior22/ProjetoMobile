@@ -21,8 +21,33 @@ public class Account {
     long lastSeen; // 0 enquanto está conectado
     int level = 1, xp, swordSkill = 10, swordTries, shieldSkill = 10, shieldTries;
 
+    Vocation vocation; // null até escolher
+    int attackRunes = 2, healRunes = 2;
+    String runeType = "attack";
+    int manaPotions = 3, distSkill = 10, distTries, magicSkill = 10, magicTries;
+
     int maxHp() {
-        return 200 + 20 * (level - 1);
+        return vocation.hp + vocation.hpPerLevel * (level - 1);
+    }
+
+    int maxMana() {
+        return vocation.mana + vocation.manaPerLevel * (level - 1);
+    }
+
+    /** Skill principal da vocação. */
+    int mainSkill() {
+        if (vocation == Vocation.ARCHER) return distSkill;
+        return vocation == Vocation.MAGE ? magicSkill : swordSkill;
+    }
+
+    void trainMain() {
+        if (vocation == Vocation.ARCHER) {
+            if (++distTries >= (distSkill - 9) * 15) { distSkill++; distTries = 0; }
+        } else if (vocation == Vocation.MAGE) {
+            if (++magicTries >= (magicSkill - 9) * 15) { magicSkill++; magicTries = 0; }
+        } else {
+            trainSword();
+        }
     }
 
     int xpNext() {
@@ -41,7 +66,8 @@ public class Account {
     }
 
     int rollDamage(Random random) {
-        return random.nextInt(10, 19) + 5 * (sword - 1) + 2 * (level - 1) + (swordSkill - 10);
+        return random.nextInt(vocation.minDamage, vocation.maxDamage + 1)
+                + 5 * (sword - 1) + 2 * (level - 1) + (mainSkill() - 10);
     }
 
     int defense() {
@@ -69,15 +95,17 @@ public class Account {
     String applyTraining(long now, double multiplier) {
         if (training == null || lastSeen == 0) return null;
         long minutes = Math.min((now - lastSeen) / 60_000, MAX_TRAIN_MINUTES);
-        boolean sword = training.equals("sword");
-        int before = sword ? swordSkill : shieldSkill;
+        boolean main = !training.equals("shield");
+        if (vocation == null) return null;
+        int before = main ? mainSkill() : shieldSkill;
         for (int i = (int) (minutes * TRIES_PER_MINUTE * multiplier); i > 0; i--) {
-            if (sword) trainSword();
+            if (main) trainMain();
             else trainShield();
         }
         if (minutes == 0) return null;
-        return "Treino offline (" + minutes + " min)\n" + (sword ? "Espada" : "Escudo")
-                + ": skill " + before + " -> " + (sword ? swordSkill : shieldSkill);
+        return "Treino offline (" + minutes + " min)\n" + (!main ? "Escudo" : vocation == Vocation.ARCHER ? "Distância"
+                : vocation == Vocation.MAGE ? "Magia" : "Espada")
+                + ": skill " + before + " -> " + (main ? mainSkill() : shieldSkill);
     }
 
     /** Alterna: desligado, 5x, 10x (só VIP). */
@@ -95,7 +123,16 @@ public class Account {
     }
 
     void buy(String id) {
-        if (id.equals("potion") && gold >= POTION_PRICE) {
+        if (id.equals("rune_attack") && gold >= 30) {
+            gold -= 30;
+            attackRunes++;
+        } else if (id.equals("rune_heal") && gold >= 30) {
+            gold -= 30;
+            healRunes++;
+        } else if (id.equals("mana") && gold >= 25) {
+            gold -= 25;
+            manaPotions++;
+        } else if (id.equals("potion") && gold >= POTION_PRICE) {
             gold -= POTION_PRICE;
             potions++;
         } else if (id.equals("sword") && gold >= swordPrice()) {

@@ -41,6 +41,16 @@ public class AccountStore {
             a.sword = row.getInt("sword");
             a.level = row.getInt("level");
             a.vip = row.getBoolean("vip");
+            var vocation = row.getString("vocation");
+            a.vocation = vocation == null ? null : Vocation.valueOf(vocation);
+            a.manaPotions = row.getInt("mana_potions");
+            a.attackRunes = row.getInt("attack_runes");
+            a.healRunes = row.getInt("heal_runes");
+            a.runeType = row.getString("rune_type");
+            a.distSkill = row.getInt("dist_skill");
+            a.distTries = row.getInt("dist_tries");
+            a.magicSkill = row.getInt("magic_skill");
+            a.magicTries = row.getInt("magic_tries");
             a.autoHunt = row.getBoolean("auto_hunt");
             a.repeatCount = row.getInt("repeat_count");
             if (!a.vip && a.repeatCount > 5) a.repeatCount = 5; // VIP acabou
@@ -66,10 +76,16 @@ public class AccountStore {
     public void save(Account a) {
         db.update("UPDATE accounts SET gold = ?, potions = ?, sword = ?, level = ?, xp = ?, "
                 + "sword_skill = ?, sword_tries = ?, shield_skill = ?, shield_tries = ?, "
-                + "auto_hunt = ?, repeat_count = ?, potion_pct = ?, training = ?, last_seen = ? WHERE id = ?",
+                + "auto_hunt = ?, repeat_count = ?, potion_pct = ?, training = ?, last_seen = ?, "
+                + "vocation = ?, mana_potions = ?, dist_skill = ?, dist_tries = ?, magic_skill = ?, magic_tries = ?, "
+                + "attack_runes = ?, heal_runes = ?, rune_type = ? "
+                + "WHERE id = ?",
                 a.gold, a.potions, a.sword, a.level, a.xp,
                 a.swordSkill, a.swordTries, a.shieldSkill, a.shieldTries,
-                a.autoHunt, a.repeatCount, a.potionPct, a.training, a.lastSeen, a.id);
+                a.autoHunt, a.repeatCount, a.potionPct, a.training, a.lastSeen,
+                a.vocation == null ? null : a.vocation.name(), a.manaPotions, a.distSkill, a.distTries,
+                a.magicSkill, a.magicTries,
+                a.attackRunes, a.healRunes, a.runeType, a.id);
         db.update("DELETE FROM depot WHERE account_id = ?", a.id);
         a.depot.forEach((item, amount) ->
                 db.update("INSERT INTO depot (account_id, item, amount) VALUES (?, ?, ?)", a.id, item, amount));
